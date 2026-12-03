@@ -56,6 +56,7 @@ https://github.com/tailscale/tailscale/blob/main/ipn/ipnstate/ipnstate.go
 		fs.StringVar(&statusArgs.listen, "listen", "127.0.0.1:8384", "listen address for web mode; use port 0 for automatic")
 		fs.BoolVar(&statusArgs.browser, "browser", true, "open a browser in web mode")
 		fs.BoolVar(&statusArgs.header, "header", false, "show column headers in table format")
+		fs.BoolVar(&statusArgs.verbose, "verbose", false, "show additional details, such as hybrid post-quantum sessions")
 		return fs
 	})(),
 }
@@ -69,6 +70,7 @@ var statusArgs struct {
 	self    bool   // in CLI mode, show status of local machine
 	peers   bool   // in CLI mode, show status of peer machines
 	header  bool   // in CLI mode, show column headers in table format
+	verbose bool   // in CLI mode, show additional details
 }
 
 const mullvadTCD = "mullvad.ts.net."
@@ -174,20 +176,24 @@ func runStatus(ctx context.Context, args []string) error {
 		if !ps.Online {
 			offline = "; offline" + lastSeenFmt(ps.LastSeen)
 		}
+		var hybridPQ string
+		if statusArgs.verbose && ps.HybridPQ.EqualBool(true) {
+			hybridPQ = "; hybrid-pq"
+		}
 		if !ps.Active {
 			if ps.ExitNode {
-				f("idle; exit node%s", offline)
+				f("idle%s; exit node%s", hybridPQ, offline)
 			} else if ps.ExitNodeOption {
-				f("idle; offers exit node%s", offline)
+				f("idle%s; offers exit node%s", hybridPQ, offline)
 			} else if anyTraffic {
-				f("idle%s", offline)
+				f("idle%s%s", hybridPQ, offline)
 			} else if !ps.Online {
 				f("offline%s", lastSeenFmt(ps.LastSeen))
 			} else {
 				f("-")
 			}
 		} else {
-			f("active; ")
+			f("active%s; ", hybridPQ)
 			if ps.ExitNode {
 				f("exit node; ")
 			} else if ps.ExitNodeOption {

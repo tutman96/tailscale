@@ -18,6 +18,7 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/empty"
 	"tailscale.com/types/key"
+	"tailscale.com/types/opt"
 	"tailscale.com/types/structs"
 	"tailscale.com/types/views"
 	"tailscale.com/util/syspolicy/policyclient"
@@ -592,6 +593,11 @@ type PeerState struct {
 	// so a later subscriber's initial snapshot reflects the true transition
 	// time rather than the subscription time.
 	PeerWireGuardStateAt time.Time
+
+	// HybridPQ is whether the peer's WireGuard session
+	// was established with a hybrid post-quantum handshake.
+	// It is only set in [PeerWireGuardStateEstablished].
+	HybridPQ opt.Bool `json:",omitzero"`
 }
 
 // IsZero reports whether no field of n is set.

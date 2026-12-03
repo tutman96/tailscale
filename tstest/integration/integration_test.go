@@ -41,6 +41,7 @@ import (
 	"tailscale.com/health"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/net/tstun"
 	"tailscale.com/net/udprelay/status"
@@ -1272,6 +1273,96 @@ func TestNodeAddressIPFields(t *testing.T) {
 	}
 
 	d1.MustCleanShutdown(t)
+}
+
+func TestHybridPQStatus(t *testing.T) {
+	tstest.Parallel(t)
+	tests := []struct {
+		name         string
+		nodeCap      tailcfg.NodeCapMap
+		want         bool
+		wantProtocol string
+	}{
+		{name: "hybrid", want: true, wantProtocol: ipnstate.ProtocolWireGuardPQHybridV1},
+		{
+			name:         "disabled",
+			nodeCap:      tailcfg.NodeCapMap{nodecap.DisableHybridHandshakes: nil},
+			wantProtocol: ipnstate.ProtocolWireGuardV1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tstest.Parallel(t)
+			env := NewTestEnv(t, ConfigureControl(func(control *testcontrol.Server) {
+				if tt.nodeCap != nil {
+					control.DefaultNodeCapabilities = &tt.nodeCap
+				}
+			}))
+			nodes := []*TestNode{NewTestNode(t, env), NewTestNode(t, env)}
+			for _, n := range nodes {
+				n.StartDaemon()
+				n.AwaitListening()
+				n.MustUp()
+				n.AwaitRunning()
+			}
+
+			// ensure that a WireGuard session is established
+			n1, n2 := nodes[0], nodes[1]
+			n2IP := n2.AwaitIP4().String()
+			if err := tstest.WaitFor(20*time.Second, func() error {
+				return n1.Tailscale("ping", "--tsmp", "-c", "1", "--timeout=5s", n2IP).Run()
+			}); err != nil {
+				t.Fatalf("ping: %v", err)
+			}
+
+			sts := []*ipnstate.Status{n1.MustStatus(), n2.MustStatus()}
+			for i, n := range nodes {
+				ps := sts[i].Peer[sts[i^1].Self.PublicKey]
+				if ps == nil {
+					t.Fatalf("node %d: peer not in status", i)
+				}
+				if got, ok := ps.HybridPQ.Get(); !ok {
+					t.Errorf("node %d: no WireGuard session with peer", i)
+				} else if got != tt.want {
+					t.Errorf("node %d: HybridPQ = %v, want %v", i, got, tt.want)
+				}
+				if ps.Protocol != tt.wantProtocol {
+					t.Errorf("node %d: Protocol = %q, want %q", i, ps.Protocol, tt.wantProtocol)
+				}
+
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				w, err := n.LocalClient().WatchIPNBus(ctx, ipn.NotifyPeerWireGuardState)
+				if err != nil {
+					t.Fatalf("node %d: WatchIPNBus: %v", i, err)
+				}
+				for {
+					notify, err := w.Next()
+					if err != nil {
+						t.Fatalf("node %d: no peer state on the IPN bus: %v", i, err)
+					}
+					if st, ok := notify.PeerState[ps.ID]; ok {
+						if want := opt.NewBool(tt.want); st.HybridPQ != want {
+							t.Errorf("node %d: IPN bus HybridPQ = %q, want %q", i, st.HybridPQ, want)
+						}
+						break
+					}
+				}
+				w.Close()
+				cancel()
+
+				for _, verbose := range []bool{false, true} {
+					out, err := n.TailscaleForOutput("status", fmt.Sprintf("--verbose=%v", verbose)).CombinedOutput()
+					if err != nil {
+						t.Fatalf("node %d: status: %v, %s", i, err, out)
+					}
+					want := tt.want && verbose
+					if got := strings.Contains(string(out), "hybrid-pq"); got != want {
+						t.Errorf("node %d: status --verbose=%v shows hybrid-pq = %v, want %v:\n%s", i, verbose, got, want, out)
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestAddPingRequest(t *testing.T) {
