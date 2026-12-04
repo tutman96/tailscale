@@ -357,6 +357,21 @@ type Server struct {
 	// This field must be set before calling Start.
 	Tun tun.Device
 
+	// PacketListener, if non-nil, creates the UDP sockets the node uses
+	// for WireGuard and peer-to-peer traffic, in place of sockets the
+	// node binds itself. It is called with network "udp4" or "udp6" and
+	// an address of the form ":port", and again each time the node
+	// rebinds. The node closes the connections it returns. A returned
+	// connection must implement [nettype.PacketConn], as [*net.UDPConn]
+	// does.
+	//
+	// It lets a process use a socket it was handed, such as one bound in
+	// another network namespace. An error for "udp6" leaves the node on
+	// IPv4.
+	//
+	// This field must be set before calling Start.
+	PacketListener nettype.PacketListener
+
 	initOnce            sync.Once
 	initErr             error
 	lb                  *ipnlocal.LocalBackend
@@ -925,16 +940,17 @@ func (s *Server) start() (reterr error) {
 		s.dialer.SetUserDialResolver(s.userDialResolve)
 	}
 	eng, err := wgengine.NewUserspaceEngine(tsLogf, wgengine.Config{
-		Tun:           s.Tun,
-		EventBus:      sys.Bus.Get(),
-		ListenPort:    s.Port,
-		NetMon:        s.netMon,
-		Dialer:        s.dialer,
-		SetSubsystem:  sys.Set,
-		ControlKnobs:  sys.ControlKnobs(),
-		HealthTracker: sys.HealthTracker.Get(),
-		ExtraRootCAs:  sys.ExtraRootCAs,
-		Metrics:       sys.UserMetricsRegistry(),
+		Tun:            s.Tun,
+		EventBus:       sys.Bus.Get(),
+		ListenPort:     s.Port,
+		PacketListener: s.PacketListener,
+		NetMon:         s.netMon,
+		Dialer:         s.dialer,
+		SetSubsystem:   sys.Set,
+		ControlKnobs:   sys.ControlKnobs(),
+		HealthTracker:  sys.HealthTracker.Get(),
+		ExtraRootCAs:   sys.ExtraRootCAs,
+		Metrics:        sys.UserMetricsRegistry(),
 	})
 	if err != nil {
 		return err

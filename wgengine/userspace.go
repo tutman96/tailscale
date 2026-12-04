@@ -46,6 +46,7 @@ import (
 	"tailscale.com/types/ipproto"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
+	"tailscale.com/types/nettype"
 	"tailscale.com/types/views"
 	"tailscale.com/util/checkchange"
 	"tailscale.com/util/clientmetric"
@@ -230,6 +231,10 @@ type Config struct {
 	// ListenPort is the port on which the engine will listen.
 	// If zero, a port is automatically selected.
 	ListenPort uint16
+
+	// PacketListener, if non-nil, creates the UDP sockets magicsock uses,
+	// in place of sockets bound to ListenPort.
+	PacketListener nettype.PacketListener
 
 	// RespondToPing determines whether this engine should internally
 	// reply to ICMP pings, without involving the OS.
@@ -428,22 +433,23 @@ func NewUserspaceEngine(logf logger.Logf, conf Config) (_ Engine, reterr error) 
 		e.RequestStatus()
 	}
 	magicsockOpts := magicsock.Options{
-		EventBus:       e.eventBus,
-		Logf:           logf,
-		Port:           conf.ListenPort,
-		UDPSockets:     envknob.MaxQueues(), // in sync with tun queues
-		EndpointsFunc:  endpointsFn,
-		DERPActiveFunc: e.RequestStatus,
-		IdleFunc:       e.tundev.IdleDuration,
-		NetMon:         e.netMon,
-		HealthTracker:  e.health,
-		ExtraRootCAs:   conf.ExtraRootCAs,
-		DERPAppName:    conf.DERPAppName,
-		Metrics:        conf.Metrics,
-		ControlKnobs:   conf.ControlKnobs,
-		PeerByKeyFunc:  e.PeerByKey,
-		ForceDiscoKey:  conf.ForceDiscoKey,
-		OnDERPRecv:     conf.OnDERPRecv,
+		EventBus:               e.eventBus,
+		Logf:                   logf,
+		Port:                   conf.ListenPort,
+		UDPSockets:             envknob.MaxQueues(), // in sync with tun queues
+		TestOnlyPacketListener: conf.PacketListener,
+		EndpointsFunc:          endpointsFn,
+		DERPActiveFunc:         e.RequestStatus,
+		IdleFunc:               e.tundev.IdleDuration,
+		NetMon:                 e.netMon,
+		HealthTracker:          e.health,
+		ExtraRootCAs:           conf.ExtraRootCAs,
+		DERPAppName:            conf.DERPAppName,
+		Metrics:                conf.Metrics,
+		ControlKnobs:           conf.ControlKnobs,
+		PeerByKeyFunc:          e.PeerByKey,
+		ForceDiscoKey:          conf.ForceDiscoKey,
+		OnDERPRecv:             conf.OnDERPRecv,
 	}
 	var err error
 	e.magicConn, err = magicsock.NewConn(magicsockOpts)
